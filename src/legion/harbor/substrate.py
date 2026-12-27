@@ -157,6 +157,7 @@ def build_egress_policy(
         return None
 
     http_ports_by_host: dict[str, set[int]] = {}
+    http_all_ports: set[str] = set()
     tls_ports_by_host: dict[str, set[int]] = {}
 
     for entry in network_policy.allowed_hosts:
@@ -171,14 +172,21 @@ def build_egress_policy(
             else:
                 http_ports_by_host.setdefault(host, set()).add(port)
         else:
-            http_ports_by_host.setdefault(host, set()).add(80)
+            if actor_router_host and host == actor_router_host:
+                http_ports_by_host.setdefault(host, set()).add(80)
+            else:
+                http_all_ports.add(host)
+                http_ports_by_host.setdefault(host, set())
             tls_ports_by_host.setdefault(host, set()).add(443)
 
     rules = []
     for host, ports in sorted(http_ports_by_host.items()):
+        ports_spec: dict[str, Any] = (
+            {"all": {}} if host in http_all_ports else {"numbers": sorted(ports)}
+        )
         rule: dict[str, Any] = {
             "hostnames": [host],
-            "ports": {"numbers": sorted(ports)},
+            "ports": ports_spec,
         }
         if actor_router_host and host == actor_router_host:
             rule["effects"] = {
@@ -225,7 +233,7 @@ class SubstrateEnvironment(_RetryTransfer, BaseEnvironment):
             network_allowlist_ipv6_addresses=False,
             network_allowlist_ipv4_cidrs=False,
             network_allowlist_ipv6_cidrs=False,
-            dynamic_network_policy=False,
+            dynamic_network_policy=True,
         )
 
     def __init__(
@@ -316,17 +324,17 @@ class SubstrateEnvironment(_RetryTransfer, BaseEnvironment):
             f"kubectl-ate proxy for {actor_name} did not report a local port; stderr={seen}"
         )
 
-    def _start_actor_sync(self, actor_name: str, policy: dict[str, Any] | None) -> tuple[subprocess.Popen[bytes], int, float]:
-        t0 = time.monotonic()
-        self._run_ate(
-            "create",
-            "actor",
-            actor_name,
-            "-a",
-            self._atespace,
-            f"--template={self._template}",
-        )
-        self._actor_created = True
+    def _apply_policy_sync(self, actor_name: str, policy: dict[str, Any] | None) -> None:
+        if self._policy_created:
+            self._run_ate(
+                "delete",
+                "egress-policy",
+                actor_name,
+                "-a",
+                self._atespace,
+                check=False,
+            )
+            self._policy_created = False
         if policy is not None:
             with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as tf:
                 json.dump(policy, tf)
@@ -344,9 +352,30 @@ class SubstrateEnvironment(_RetryTransfer, BaseEnvironment):
                 self._policy_created = True
             finally:
                 Path(tf_path).unlink(missing_ok=True)
+
+    def _start_actor_sync(self, actor_name: str, policy: dict[str, Any] | None) -> tuple[subprocess.Popen[bytes], int, float]:
+        t0 = time.monotonic()
+        self._run_ate(
+            "create",
+            "actor",
+            actor_name,
+            "-a",
+            self._atespace,
+            f"--template={self._template}",
+        )
+        self._actor_created = True
+        self._apply_policy_sync(actor_name, policy)
         self._run_ate("resume", "actor", actor_name, "-a", self._atespace)
         proc, port = self._start_proxy_sync(actor_name)
         return proc, port, (time.monotonic() - t0) * 1000.0
+
+    async def _apply_network_policy(self, network_policy: NetworkPolicy) -> None:
+        if not self._actor_name or not self._actor_created:
+            return
+        policy = build_egress_policy(
+            network_policy, actor_router_host=self._actor_router_host
+        )
+        await asyncio.to_thread(self._apply_policy_sync, self._actor_name, policy)
 
     def _teardown_actor_sync(self) -> None:
         if self._proxy_proc is not None:

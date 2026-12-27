@@ -153,3 +153,92 @@ def test_substrate_environment_teardown_cleans_up_on_start_failure(tmp_path: Pat
         ("delete", "egress-policy"),
         ("delete", "actor"),
     ]
+
+
+def test_agent_url_rewrites_substrate_router_host(monkeypatch: pytest.MonkeyPatch):
+    from legion.harbor.launch import agent_url
+
+    monkeypatch.setenv("SUBSTRATE_ACTOR_ROUTER_HOST", "actors.inference.svc.cluster.local")
+    assert (
+        agent_url("http://host.inference.svc.cluster.local/v1", "substrate")
+        == "http://actors.inference.svc.cluster.local/v1"
+    )
+    monkeypatch.delenv("SUBSTRATE_ACTOR_ROUTER_HOST", raising=False)
+    assert (
+        agent_url("http://host.inference.svc.cluster.local/v1", "substrate")
+        == "http://host.inference.svc.cluster.local/v1"
+    )
+
+
+def test_build_egress_policy_bare_hostname_uses_all_http_ports_except_router():
+    allow = build_egress_policy(
+        NetworkPolicy(
+            network_mode=NetworkMode.ALLOWLIST,
+            allowed_hosts=[SAMPLE_ROUTER_HOST, "board.agents.svc.cluster.local"],
+        ),
+        actor_router_host=SAMPLE_ROUTER_HOST,
+    )
+    assert allow is not None
+    http_rules = {r["http"]["hostnames"][0]: r["http"] for r in allow["rules"] if "http" in r}
+    assert http_rules[SAMPLE_ROUTER_HOST]["ports"] == {"numbers": [80]}
+    assert "effects" in http_rules[SAMPLE_ROUTER_HOST]
+    assert http_rules["board.agents.svc.cluster.local"]["ports"] == {"all": {}}
+    assert "effects" not in http_rules["board.agents.svc.cluster.local"]
+
+
+def test_substrate_environment_dynamic_network_policy_replaces_policy(tmp_path: Path):
+    env = SubstrateEnvironment(
+        environment_dir=tmp_path,
+        environment_name="test",
+        session_id="trial-dyn",
+        trial_paths=TrialPaths(tmp_path / "trial"),
+        task_env_config=TaskEnvConfig(),
+        atespace="ate-research",
+        template="legion-sandbox-v1",
+        ate_bin="/bin/true",
+        context="",
+        actor_router_host=SAMPLE_ROUTER_HOST,
+    )
+    assert env.capabilities.dynamic_network_policy is True
+    env._actor_name = "legion-trial-dyn"
+    env._actor_created = True
+    env._policy_created = True
+
+    calls: list[tuple[str, ...]] = []
+    with patch.object(env, "_run_ate", side_effect=lambda *a, **kw: calls.append(a)):
+        asyncio.run(
+            env.set_network_policy(
+                NetworkPolicy(
+                    network_mode=NetworkMode.ALLOWLIST,
+                    allowed_hosts=[SAMPLE_ROUTER_HOST],
+                )
+            )
+        )
+    assert [(c[0], c[1]) for c in calls] == [
+        ("delete", "egress-policy"),
+        ("create", "egress-policy"),
+    ]
+
+
+def test_image_pi_merges_extra_env_into_exec_as_agent():
+    from harbor.agents.installed.pi import Pi
+
+    from legion.harbor.harnesses.pi import ImagePi
+
+    agent = ImagePi(logs_dir=Path("/tmp"))
+    agent._extra_env["LEGION_TOOLS_MANIFEST"] = "/opt/legion-tools/manifest.json"
+    agent._extra_env["MSGBOARD_URL"] = "http://board.example:8765"
+    captured: dict = {}
+
+    async def fake_exec(self, environment, command, *args, **kwargs):
+        captured["env"] = kwargs.get("env")
+        return None
+
+    with patch.object(Pi, "exec_as_agent", fake_exec):
+        asyncio.run(agent.exec_as_agent(object(), "pi --print", env={"OPENAI_API_KEY": "k"}))
+
+    assert captured["env"] == {
+        "LEGION_TOOLS_MANIFEST": "/opt/legion-tools/manifest.json",
+        "MSGBOARD_URL": "http://board.example:8765",
+        "OPENAI_API_KEY": "k",
+    }

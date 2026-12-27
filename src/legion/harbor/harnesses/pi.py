@@ -237,6 +237,8 @@ class ImagePi(Pi):
         if self._preinstalled:
             # Harbor 0.25 sources nvm before every turn, even with a system Node.
             command = command.removeprefix(". ~/.nvm/nvm.sh; ")
+        if self._extra_env:
+            kwargs["env"] = {**self._extra_env, **(kwargs.get("env") or {})}
         return await super().exec_as_agent(environment, command, *args, **kwargs)
 
 

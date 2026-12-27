@@ -29,7 +29,8 @@ def attach_tool_setup(trial, bundle):
                 environment,
                 f"mkdir -p {root} {bindir} && python3 -m tarfile -e {root}.tar.gz {root} "
                 f"&& chmod -R a+rX {root} "
-                f"&& ln -sf {root}/bin/legion-tool {bindir}/legion-tool",
+                f"&& (ln -sf {root}/bin/legion-tool {bindir}/legion-tool 2>/dev/null "
+                f"|| ln -sf {root}/bin/legion-tool /usr/bin/legion-tool)",
                 timeout_sec=60,
             )
             await agent.exec_as_agent(

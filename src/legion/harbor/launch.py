@@ -8,6 +8,7 @@ run each agent's Trial.
 import asyncio
 import importlib.metadata
 import math
+import os
 import shutil
 import signal
 import threading
@@ -143,7 +144,14 @@ def environment_config(config):
 
 def agent_url(url, backend):
     """`url` as an agent's container reaches it: with podman, `localhost` (this machine) is
-    host.containers.internal. Other URLs, and other backends, as written."""
+    host.containers.internal; with substrate, rewrite to SUBSTRATE_ACTOR_ROUTER_HOST when set.
+    Other URLs, and other backends, as written."""
+    if backend == "substrate":
+        actor_host = os.environ.get("SUBSTRATE_ACTOR_ROUTER_HOST", "").strip()
+        if actor_host:
+            parts = urlsplit(url)
+            return urlunsplit(parts._replace(scheme="http", netloc=actor_host))
+        return url
     if backend != "podman" or not loopback_url(url):
         return url
     parts = urlsplit(url)
