@@ -57,6 +57,7 @@ from legion.world.protocol import ADMIN_TOKEN_ENV
 from .config import (
     E2B_SETUP_S,
     HARNESSES,
+    PUBLIC_SANDBOXES,
     SANDBOX_MAX_S,
     SANDBOXES,
     AgentSettings,
@@ -377,9 +378,10 @@ class Spec(Config):
             raise ValueError("resources.spawn needs a mount: use backend docker or podman "
                              f"(role {next(iter(sandboxed))} runs on a sandbox)")
         gateway = "gateway" in self.resources
-        if gateway and sandboxed and (len(sandboxed) != len(backends)
-                                      or self.compute.kind != "hf-jobs"):
-            # docker and podman reach it on their host; a sandbox only on an HF Job's public port
+        public_sandboxed = {name: b for name, b in backends.items() if b in PUBLIC_SANDBOXES}
+        if gateway and public_sandboxed and (len(public_sandboxed) != len(backends)
+                                             or self.compute.kind != "hf-jobs"):
+            # docker and podman reach it on their host; cloud sandboxes only on an HF Job's public port
             raise ValueError("resources.gateway with a sandbox backend (e2b, hf-sandbox) needs "
                              "compute hf-jobs and every role on a sandbox: sandboxes reach it on "
                              "the worker job's public port")

@@ -17,6 +17,7 @@ import sys
 import tempfile
 import threading
 import uuid
+from importlib.metadata import entry_points
 from pathlib import Path
 
 from harbor.constants import MAIN_SERVICE_NAME
@@ -500,6 +501,20 @@ class E2B(_RetryTransfer, e2b.E2BEnvironment):
 
 
 ENGINES = {"docker": Docker, "podman": Podman}  # backend -> the class, on a local engine
-ENVIRONMENTS = {"docker": "legion.harbor.envs:Docker", "podman": "legion.harbor.envs:Podman",
-                "hf-sandbox": "legion.harbor.envs:HFSandbox",
-                "e2b": "legion.harbor.envs:E2B"}  # backend -> import_path
+ENVIRONMENTS = {
+    "docker": "legion.harbor.envs:Docker",
+    "podman": "legion.harbor.envs:Podman",
+    "hf-sandbox": "legion.harbor.envs:HFSandbox",
+    "e2b": "legion.harbor.envs:E2B",
+    "substrate": "legion.harbor.substrate:SubstrateEnvironment",
+}  # backend -> import_path
+
+
+def resolve_environment(backend: str) -> str | None:
+    """Resolve `backend` to a Harbor `BaseEnvironment` import path (built-in or entry point)."""
+    if backend in ENVIRONMENTS:
+        return ENVIRONMENTS[backend]
+    for ep in entry_points(group="legion.environments"):
+        if ep.name == backend:
+            return ep.value
+    return None

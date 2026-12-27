@@ -41,7 +41,7 @@ from .config import (
     api_format,
     reasoning_effort,
 )
-from .envs import ENVIRONMENTS, HFSandbox
+from .envs import ENVIRONMENTS, HFSandbox, resolve_environment
 from .harnesses.pi import attach_pi_setup, terminal_pi_error
 from .instructions import build_agent_instructions
 from .networking import TrialNetworks
@@ -123,10 +123,22 @@ def environment_config(config):
             kwargs={"sandbox_timeout_secs": math.ceil(config.limits.run_timeout_seconds) + 60},
             delete=True,
         )
+    if backend == "substrate":
+        kwargs = {}
+        if config.environment.atespace:
+            kwargs["atespace"] = config.environment.atespace
+        if config.environment.template:
+            kwargs["template"] = config.environment.template
+        return EnvironmentConfig(
+            type=None,
+            import_path=resolve_environment(backend),
+            kwargs=kwargs,
+            delete=True,
+        )
     # Podman Compose force-removes shared images with `down --rmi local`.
     # delete=False still removes trial containers; job cleanup owns images.
     return EnvironmentConfig(type=backend, delete=backend != "podman",
-                             import_path=ENVIRONMENTS.get(backend))
+                             import_path=resolve_environment(backend))
 
 
 def agent_url(url, backend):

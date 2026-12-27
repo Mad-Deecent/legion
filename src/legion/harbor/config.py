@@ -182,8 +182,10 @@ class AgentSettings(Settings):
         return {f"agent-{i + 1:03d}": role for i, role in enumerate(roles)}
 
 
-# Backends whose Trials run in a remote VM: no mounts, no local network, no private URLs.
-SANDBOXES = ("hf-sandbox", "e2b")
+# Backends whose Trials run in a remote sandbox with no host mounts or local Docker networks.
+SANDBOXES = ("hf-sandbox", "e2b", "substrate")
+# Cloud-hosted sandboxes that cannot reach private/cluster network URLs.
+PUBLIC_SANDBOXES = ("hf-sandbox", "e2b")
 # The name a docker or podman container reaches the machine it runs on by (a server there must
 # listen on the host's address, not only on 127.0.0.1). Podman puts its name in every
 # container's /etc/hosts; legion's docker environment maps docker's to the host's gateway.
@@ -195,9 +197,12 @@ SANDBOX_MAX_S = 86400  # E2B's cap on a sandbox's lifetime (24 h)
 
 
 class EnvironmentSettings(Settings):
-    backend: Literal["docker", "podman", "hf-sandbox", "e2b"] = "podman"
+    backend: Literal["docker", "podman", "hf-sandbox", "e2b", "substrate"] = "podman"
     # Hugging Face Jobs hardware for hf-sandbox, e.g. cpu-basic or cpu-upgrade.
     flavor: str | None = Field(default=None, min_length=1)
+    # Agent Substrate (ATE) target atespace and golden-snapshot ActorTemplate name.
+    atespace: str | None = Field(default=None, min_length=1, exclude_if=lambda v: v is None)
+    template: str | None = Field(default=None, min_length=1, exclude_if=lambda v: v is None)
 
     @model_validator(mode="after")
     def sandbox_flavor(self):
@@ -205,6 +210,12 @@ class EnvironmentSettings(Settings):
             self.flavor = self.flavor or "cpu-basic"
         elif self.flavor is not None:
             raise ValueError("environment.flavor is only valid with hf-sandbox")
+        if self.backend != "substrate" and (
+            self.atespace is not None or self.template is not None
+        ):
+            raise ValueError(
+                "environment.atespace and environment.template are only valid with substrate"
+            )
         return self
 
 
